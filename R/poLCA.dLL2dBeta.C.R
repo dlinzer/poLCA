@@ -1,11 +1,12 @@
 poLCA.dLL2dBeta.C <-
-function(rgivy,prior,x) {
+function(rgivy,prior,x,w=rep(1,nrow(x))) {
     classes <- dim(prior)[2]
     numx <- dim(x)[2]
     ret <-  .C("d2lldbeta2",
                 as.double(t(rgivy)),
                 as.double(t(prior)),
                 as.double(t(x)),
+                as.double(w),
                 as.integer(dim(x)[1]),
                 as.integer(classes),
                 as.integer(numx),

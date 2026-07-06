@@ -164,6 +164,7 @@ void probhat(int *y, double *post,
 //          rgivy (double *): Matrix of posteriors.
 //			prior (double *): Matrix of priors.
 //			x (double *): Matrix of indvars.
+//          w (double *): Vector of observation weights (all 1 when unweighted).
 //          obs (int *): Number of observations.
 //          classes (int *): Number of classes.
 //          xcols (int *): Columns of x.
@@ -171,7 +172,7 @@ void probhat(int *y, double *post,
 //          grad (double *): vector of first derivs.
 //          hess (double *): Matrix of second derivs.
 //
-void d2lldbeta2(double *rgivy, double *prior, double *x, int *obs,
+void d2lldbeta2(double *rgivy, double *prior, double *x, double *w, int *obs,
              int *classes, int *xcols, double *grad, double *hess) {
 	int i,j,k,m,n,row,col,newrow,newcol;
 	const int cobs = *obs;
@@ -182,7 +183,7 @@ void d2lldbeta2(double *rgivy, double *prior, double *x, int *obs,
 		for (k=0;k<cxcols;k++) {
 			//Gradient part
 			for (j=1;j<cclasses;j++) {
-				grad[(j-1)*cxcols+k] += (double) x[k]*(rgivy[j]-prior[j]);
+				grad[(j-1)*cxcols+k] += (double) w[i]*x[k]*(rgivy[j]-prior[j]);
 			}
 			//Hessian part
 			for (m=0;m<=k;m++) {
@@ -190,13 +191,13 @@ void d2lldbeta2(double *rgivy, double *prior, double *x, int *obs,
 					col = (j-1)*cxcols + m;
 					row = (j-1)*cxcols + k;
 					//Diagonal block elements of the hessian
-					hess[row*crank+col] += x[m]*x[k]*
+					hess[row*crank+col] += w[i]*x[m]*x[k]*
 					             ( -rgivy[j]*(1.0-rgivy[j]) +
 					                prior[j]*(1.0-prior[j]) ) ;
 					for (n=1;n<j;n++) {
 						col = (n-1)*cxcols + m;
 						//Subdiagonal elements of the hessian
-						hess[row*crank+col] += x[m]*x[k]*
+						hess[row*crank+col] += w[i]*x[m]*x[k]*
 								  ( rgivy[j]*rgivy[n] - prior[j]*prior[n] );
 					}
 				}
