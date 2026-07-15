@@ -1,5 +1,9 @@
 poLCA.se <-
-function(y,x,probs,prior,rgivy) {
+function(y,x,probs,prior,rgivy,w=NULL) {
+# w: optional observation-level sample weights. When supplied, the variance
+# is the pseudo-maximum-likelihood sandwich estimator
+#   VCE = A^-1 B A^-1,  A = sum_i w_i s_i s_i',  B = sum_i w_i^2 s_i s_i'
+# which reduces to the original ginv(t(s) %*% s) when all w equal 1.
     J <- ncol(y)
     R <- ncol(prior)
     K.j <- sapply(probs,ncol)
@@ -23,8 +27,15 @@ function(y,x,probs,prior,rgivy) {
     if (R>1) for (r in 2:R) { s <- cbind(s,x*ppdiff[,r]) }
     
     s[is.na(s)] <- 0      # To handle missing values
-    info <- t(s) %*% s    # Information matrix
-    VCE <- ginv(info)     # VCE matrix of log-odds response probs and covariate coefficients
+    if (is.null(w) || all(w==1)) {
+        info <- t(s) %*% s    # Information matrix
+        VCE <- ginv(info)     # VCE matrix of log-odds response probs and covariate coefficients
+    } else {
+        A <- t(s) %*% (w*s)          # weighted information matrix
+        B <- t(w*s) %*% (w*s)        # meat of the sandwich
+        Ainv <- ginv(A)
+        VCE <- Ainv %*% B %*% t(Ainv) # pseudo-ML sandwich VCE
+    }
 
     # Variance of class conditional response probs using delta fn. transformation with 
     # Jacobian a block diagonal matrix (across r) of block diagonal matrices (across j)
@@ -67,9 +78,10 @@ function(y,x,probs,prior,rgivy) {
             diag(ptp[,,n]) <- prior[n,] * (1-prior[n,])
         }
         Jac.mix <- NULL
+        wjac <- if (is.null(w)) rep(1,N) else w
         for (r in 2:R) {
             for (l in 1:ncol(x)) {
-                Jac.mix <- cbind(Jac.mix,colMeans(t(ptp[,r,]) * x[,l]))
+                Jac.mix <- cbind(Jac.mix,colSums(wjac * t(ptp[,r,]) * x[,l])/sum(wjac))
             }
         }
         VCE.mix <- Jac.mix %*% VCE.beta %*% t(Jac.mix)
