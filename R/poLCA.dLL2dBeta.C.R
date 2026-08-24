@@ -10,7 +10,8 @@ function(rgivy,prior,x) {
                 as.integer(classes),
                 as.integer(numx),
                 grad = double((classes-1)*numx),
-                hess = double(((classes-1)*numx)^2)                
+                hess = double(((classes-1)*numx)^2),
+                PACKAGE = "poLCA"
             )
     return(list(grad=ret$grad,hess=-matrix(ret$hess,ncol=((classes-1)*numx),byrow=TRUE)))
 }

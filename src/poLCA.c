@@ -1,4 +1,6 @@
 #include "R.h"
+#include "Rmath.h"
+#include "Rinternals.h"
 
 #define MAX_CLASSES 500  // Maximum number of latent classes
 
@@ -6,6 +8,256 @@
 //    A little test
 void hello(void) {
 	Rprintf("Hello World\n");
+}
+
+SEXP rmulti_call(SEXP p, SEXP n, SEXP choices) {
+	int i,j;
+	const int cn = asInteger(n);
+	const int cchoices = asInteger(choices);
+	SEXP p_real;
+	SEXP draws_sexp;
+	double *p_ptr;
+	double *draws;
+
+	PROTECT(p_real = coerceVector(p, REALSXP));
+	PROTECT(draws_sexp = allocVector(REALSXP, cn));
+	p_ptr = REAL(p_real);
+	draws = REAL(draws_sexp);
+
+	GetRNGstate();
+	for (i=0;i<cn;i++) {
+		double val = unif_rand();
+		double thresh = 0.0;
+		draws[i] = cchoices;
+		for (j=0;j<(cchoices-1);j++) {
+			thresh += p_ptr[i + cn*j];
+			if (val <= thresh) {
+				draws[i] = j+1;
+				break;
+			}
+		}
+	}
+	PutRNGstate();
+	UNPROTECT(2);
+	return draws_sexp;
+}
+
+SEXP postclass_probhat_s1_call(SEXP prior, SEXP vecprobs, SEXP y, SEXP items,
+                               SEXP obs, SEXP numChoices, SEXP classes,
+                               SEXP hasMissing) {
+	int i,j,k,cumChoices;
+	const int citems = asInteger(items);
+	const int cobs = asInteger(obs);
+	const int cclasses = asInteger(classes);
+	const int chas_missing = asLogical(hasMissing);
+	int totalChoices = 0;
+	const double *prior_ptr = REAL(prior);
+	const double *vecprobs_ptr = REAL(vecprobs);
+	const int *y_ptr = INTEGER(y);
+	const int *numChoices_ptr = INTEGER(numChoices);
+	double *llik;
+	double *denom;
+	SEXP posterior_sexp;
+	SEXP ph_sexp;
+	SEXP out;
+	double *posterior;
+	double *ph;
+
+	for (i=0;i<citems;i++) totalChoices += numChoices_ptr[i];
+
+	PROTECT(posterior_sexp = allocVector(REALSXP, cobs * cclasses));
+	PROTECT(ph_sexp = allocVector(REALSXP, totalChoices * cclasses));
+	PROTECT(out = allocVector(VECSXP, 2));
+
+	posterior = REAL(posterior_sexp);
+	ph = REAL(ph_sexp);
+	llik = (double *) R_alloc(cclasses, sizeof(double));
+	denom = (double *) R_alloc(cclasses * citems, sizeof(double));
+
+	for (i=0;i<(totalChoices*cclasses);i++) ph[i]=0.0;
+	for (i=0;i<(cclasses*citems);i++) denom[i]=0.0;
+
+	if (chas_missing) {
+		for (i=0;i<cobs;i++) {
+			const double *probs = vecprobs_ptr;
+			const int *y_obs = y_ptr + i * citems;
+			double row_denom = 0.0;
+
+			for (j=0;j<cclasses;j++) llik[j] = DBL_MAX;
+			for (k=0;k<citems;k++) {
+				for (j=0;j<cclasses;j++) {
+					if (y_obs[k]>0) llik[j] *= probs[y_obs[k]-1];
+					probs += numChoices_ptr[k];
+				}
+			}
+			for (j=0;j<cclasses;j++) row_denom += prior_ptr[j] * llik[j];
+			for (j=0;j<cclasses;j++) {
+				const double post = prior_ptr[j] * llik[j] / row_denom;
+				posterior[i * cclasses + j] = post;
+				cumChoices=0;
+				for (k=0;k<citems;k++) {
+					if (y_obs[k]>0) {
+						ph[j*numChoices_ptr[k]+cclasses*cumChoices+y_obs[k]-1] += post;
+						denom[j*citems+k] += post;
+					}
+					cumChoices += numChoices_ptr[k];
+				}
+			}
+		}
+	} else {
+		for (i=0;i<cobs;i++) {
+			const double *probs = vecprobs_ptr;
+			const int *y_obs = y_ptr + i * citems;
+			double row_denom = 0.0;
+
+			for (j=0;j<cclasses;j++) llik[j] = DBL_MAX;
+			for (k=0;k<citems;k++) {
+				for (j=0;j<cclasses;j++) {
+					llik[j] *= probs[y_obs[k]-1];
+					probs += numChoices_ptr[k];
+				}
+			}
+			for (j=0;j<cclasses;j++) row_denom += prior_ptr[j] * llik[j];
+			for (j=0;j<cclasses;j++) {
+				const double post = prior_ptr[j] * llik[j] / row_denom;
+				posterior[i * cclasses + j] = post;
+				cumChoices=0;
+				for (k=0;k<citems;k++) {
+					ph[j*numChoices_ptr[k]+cclasses*cumChoices+y_obs[k]-1] += post;
+					denom[j*citems+k] += post;
+					cumChoices += numChoices_ptr[k];
+				}
+			}
+		}
+	}
+
+	for (j=0;j<cclasses;j++) {
+		cumChoices=0;
+		for (k=0;k<citems;k++) {
+			for (i=0;i<numChoices_ptr[k];i++) {
+				ph[j*numChoices_ptr[k]+cclasses*cumChoices+i] =
+					ph[j*numChoices_ptr[k]+cclasses*cumChoices+i]/
+					denom[j*citems+k];
+			}
+			cumChoices += numChoices_ptr[k];
+		}
+	}
+
+	SET_VECTOR_ELT(out, 0, posterior_sexp);
+	SET_VECTOR_ELT(out, 1, ph_sexp);
+
+	UNPROTECT(3);
+	return out;
+}
+
+SEXP postclass_probhat_call(SEXP prior, SEXP vecprobs, SEXP y, SEXP items,
+                            SEXP obs, SEXP numChoices, SEXP classes,
+                            SEXP hasMissing) {
+	int i,j,k,cumChoices;
+	const int citems = asInteger(items);
+	const int cobs = asInteger(obs);
+	const int cclasses = asInteger(classes);
+	const int chas_missing = asLogical(hasMissing);
+	int totalChoices = 0;
+	const double *prior_ptr = REAL(prior);
+	const double *vecprobs_ptr = REAL(vecprobs);
+	const int *y_ptr = INTEGER(y);
+	const int *numChoices_ptr = INTEGER(numChoices);
+	double *llik;
+	double *denom;
+	SEXP posterior_sexp;
+	SEXP ph_sexp;
+	SEXP out;
+	double *posterior;
+	double *ph;
+
+	for (i=0;i<citems;i++) totalChoices += numChoices_ptr[i];
+
+	PROTECT(posterior_sexp = allocVector(REALSXP, cobs * cclasses));
+	PROTECT(ph_sexp = allocVector(REALSXP, totalChoices * cclasses));
+	PROTECT(out = allocVector(VECSXP, 2));
+
+	posterior = REAL(posterior_sexp);
+	ph = REAL(ph_sexp);
+	llik = (double *) R_alloc(cclasses, sizeof(double));
+	denom = (double *) R_alloc(cclasses * citems, sizeof(double));
+
+	for (i=0;i<(totalChoices*cclasses);i++) ph[i]=0.0;
+	for (i=0;i<(cclasses*citems);i++) denom[i]=0.0;
+
+	if (chas_missing) {
+		for (i=0;i<cobs;i++) {
+			const double *probs = vecprobs_ptr;
+			const double *prior_row = prior_ptr + i * cclasses;
+			const int *y_obs = y_ptr + i * citems;
+			double row_denom = 0.0;
+
+			for (j=0;j<cclasses;j++) llik[j] = DBL_MAX;
+			for (k=0;k<citems;k++) {
+				for (j=0;j<cclasses;j++) {
+					if (y_obs[k]>0) llik[j] *= probs[y_obs[k]-1];
+					probs += numChoices_ptr[k];
+				}
+			}
+			for (j=0;j<cclasses;j++) row_denom += prior_row[j] * llik[j];
+			for (j=0;j<cclasses;j++) {
+				const double post = prior_row[j] * llik[j] / row_denom;
+				posterior[i * cclasses + j] = post;
+				cumChoices=0;
+				for (k=0;k<citems;k++) {
+					if (y_obs[k]>0) {
+						ph[j*numChoices_ptr[k]+cclasses*cumChoices+y_obs[k]-1] += post;
+						denom[j*citems+k] += post;
+					}
+					cumChoices += numChoices_ptr[k];
+				}
+			}
+		}
+	} else {
+		for (i=0;i<cobs;i++) {
+			const double *probs = vecprobs_ptr;
+			const double *prior_row = prior_ptr + i * cclasses;
+			const int *y_obs = y_ptr + i * citems;
+			double row_denom = 0.0;
+
+			for (j=0;j<cclasses;j++) llik[j] = DBL_MAX;
+			for (k=0;k<citems;k++) {
+				for (j=0;j<cclasses;j++) {
+					llik[j] *= probs[y_obs[k]-1];
+					probs += numChoices_ptr[k];
+				}
+			}
+			for (j=0;j<cclasses;j++) row_denom += prior_row[j] * llik[j];
+			for (j=0;j<cclasses;j++) {
+				const double post = prior_row[j] * llik[j] / row_denom;
+				posterior[i * cclasses + j] = post;
+				cumChoices=0;
+				for (k=0;k<citems;k++) {
+					ph[j*numChoices_ptr[k]+cclasses*cumChoices+y_obs[k]-1] += post;
+					denom[j*citems+k] += post;
+					cumChoices += numChoices_ptr[k];
+				}
+			}
+		}
+	}
+
+	for (j=0;j<cclasses;j++) {
+		cumChoices=0;
+		for (k=0;k<citems;k++) {
+			for (i=0;i<numChoices_ptr[k];i++) {
+				ph[j*numChoices_ptr[k]+cclasses*cumChoices+i] =
+					ph[j*numChoices_ptr[k]+cclasses*cumChoices+i]/
+					denom[j*citems+k];
+			}
+			cumChoices += numChoices_ptr[k];
+		}
+	}
+
+	SET_VECTOR_ELT(out, 0, posterior_sexp);
+	SET_VECTOR_ELT(out, 1, ph_sexp);
+
+	UNPROTECT(3);
+	return out;
 }
 
 // Function: ylik
@@ -229,5 +481,4 @@ void d2lldbeta2(double *rgivy, double *prior, double *x, int *obs,
 		}
 	}
 }
-
 

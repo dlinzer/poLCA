@@ -20,8 +20,11 @@ function(formula,data,nclass=2,maxiter=1000,graphs=FALSE,tol=1e-10,
         y <- model.response(mframe)
         y[is.na(y)] <- 0
     }
-    if (any(sapply(lapply(as.data.frame(y),table),length)==1)) {
-        y <- y[,!(sapply(apply(y,2,table),length)==1)]
+    constant.manifest <- vapply(seq_len(ncol(y)), function(j) {
+        all(y[,j] == y[1,j])
+    }, logical(1))
+    if (any(constant.manifest)) {
+        y <- y[,!constant.manifest]
         cat("\n ALERT: at least one manifest variable contained only one
     outcome category, and has been removed from the analysis. \n\n")
     }
@@ -31,6 +34,8 @@ function(formula,data,nclass=2,maxiter=1000,graphs=FALSE,tol=1e-10,
     K.j <- t(matrix(apply(y,2,max)))
     R <- nclass
     S <- ncol(x)
+    y.t <- as.integer(t(y))
+    y.has.missing <- any(y==0)
     if (S>1) { calc.se <- TRUE }
     eflag <- FALSE
     probs.start.ok <- TRUE
@@ -44,7 +49,7 @@ function(formula,data,nclass=2,maxiter=1000,graphs=FALSE,tol=1e-10,
         ret$probs.start <- ret$probs
         ret$P <- 1
         ret$posterior <- ret$predclass <- prior <- matrix(1,nrow=N,ncol=1)
-        ret$llik <- sum(log(poLCA.ylik.C(poLCA.vectorize(ret$probs),y)) - log(.Machine$double.xmax))
+        ret$llik <- sum(log(poLCA.ylik.C(poLCA.vectorize(ret$probs),y,y.t,N)) - log(.Machine$double.xmax))
         if (calc.se) {
             se <- poLCA.se(y,x,ret$probs,prior,ret$posterior)
             ret$probs.se <- se$probs           # standard errors of class-conditional response probabilities
@@ -97,16 +102,20 @@ function(formula,data,nclass=2,maxiter=1000,graphs=FALSE,tol=1e-10,
                 dll <- Inf
                 while ((iter <= maxiter) & (dll > tol) & (!error)) {
                     iter <- iter+1
-                    rgivy <- poLCA.postClass.C(prior,vp,y)      # calculate posterior
-                    vp$vecprobs <- poLCA.probHat.C(rgivy,y,vp)  # update probs
                     if (S>1) {
+                        em <- poLCA.postProb.C(prior,vp,y.t,N,y.has.missing)
+                        rgivy <- em$posterior
+                        vp$vecprobs <- em$vecprobs
                         dd <- poLCA.dLL2dBeta.C(rgivy,prior,x)
                         b <- b + ginv(-dd$hess) %*% dd$grad     # update betas
                         prior <- poLCA.updatePrior(b,x,R)       # update prior
                     } else {
+                        em <- poLCA.postProbS1.C(prior[1,],vp,y.t,N,y.has.missing)
+                        rgivy <- em$posterior
+                        vp$vecprobs <- em$vecprobs
                         prior <- matrix(colMeans(rgivy),nrow=N,ncol=R,byrow=TRUE)
                     }
-                    llik[iter] <- sum(log(rowSums(prior*poLCA.ylik.C(vp,y))) - log(.Machine$double.xmax))
+                    llik[iter] <- sum(log(rowSums(prior*poLCA.ylik.C(vp,y,y.t,N))) - log(.Machine$double.xmax))
                     dll <- llik[iter]-llik[iter-1]
                     if (is.na(dll)) {
                         error <- TRUE
@@ -133,7 +142,7 @@ function(formula,data,nclass=2,maxiter=1000,graphs=FALSE,tol=1e-10,
                 ret$probs.se <- se$probs           # standard errors of class-conditional response probabilities
                 ret$P.se <- se$P                   # standard errors of class population shares
                 ret$posterior <- rgivy             # NxR matrix of posterior class membership probabilities
-                ret$predclass <- apply(ret$posterior,1,which.max)   # Nx1 vector of predicted class memberships, by modal assignment
+                ret$predclass <- max.col(ret$posterior,ties.method="first")   # Nx1 vector of predicted class memberships, by modal assignment
                 ret$P <- colMeans(ret$posterior)   # estimated class population shares
                 ret$numiter <- iter-1              # number of iterations until reaching convergence
                 ret$probs.start.ok <- probs.start.ok # if starting probs specified, logical indicating proper entry format

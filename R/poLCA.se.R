@@ -11,16 +11,23 @@ function(y,x,probs,prior,rgivy) {
         y[[j]][cbind(c(1:N),ymat[,j])] <- 1
         y[[j]][ymat[,j]==0,] <- NA      # To handle missing values
     }
-    s <- NULL
+    s <- matrix(NA,nrow=N,ncol=sum(R*(K.j-1)) + ifelse(R>1,(R-1)*ncol(x),0))
+    spos <- 1
     # score matrix contains \sum_j [R(K.j-1)] columns correpsonding to log-odds response probs...
     for (r in 1:R) {
         for (j in 1:J) {
-            s <- cbind(s,rgivy[,r] * t(t(y[[j]][,2:K.j[j]]) - probs[[j]][r,2:K.j[j]]))
+            cols <- K.j[j]-1
+            s[,spos:(spos+cols-1)] <- rgivy[,r] * t(t(y[[j]][,2:K.j[j]]) - probs[[j]][r,2:K.j[j]])
+            spos <- spos+cols
         }
     }
     # ...and (R-1)*ncol(x) columns corresponding to coefficients (betas)
     ppdiff <- rgivy-prior
-    if (R>1) for (r in 2:R) { s <- cbind(s,x*ppdiff[,r]) }
+    if (R>1) for (r in 2:R) {
+        cols <- ncol(x)
+        s[,spos:(spos+cols-1)] <- x*ppdiff[,r]
+        spos <- spos+cols
+    }
     
     s[is.na(s)] <- 0      # To handle missing values
     info <- t(s) %*% s    # Information matrix
@@ -46,12 +53,12 @@ function(y,x,probs,prior,rgivy) {
     maindiag <- diag(VCE.probs)
     maindiag[maindiag<0] <- 0 # error trap
     se.probs.vec <- sqrt(maindiag)
-    se.probs <- list()
-    for (j in 1:J) { se.probs[[j]] <- matrix(0,0,K.j[j]) }
+    se.probs <- vector("list",J)
+    for (j in 1:J) { se.probs[[j]] <- matrix(NA,nrow=R,ncol=K.j[j]) }
     pos <- 1
     for (r in 1:R) {
         for (j in 1:J) { 
-            se.probs[[j]] <- rbind(se.probs[[j]],se.probs.vec[pos:(pos+K.j[j]-1)])
+            se.probs[[j]][r,] <- se.probs.vec[pos:(pos+K.j[j]-1)]
             pos <- pos+K.j[j]
         }
     }
@@ -66,10 +73,12 @@ function(y,x,probs,prior,rgivy) {
             ptp[,,n] <- -(prior[n,] %*% t(prior[n,]))
             diag(ptp[,,n]) <- prior[n,] * (1-prior[n,])
         }
-        Jac.mix <- NULL
+        Jac.mix <- matrix(NA,nrow=R,ncol=(R-1)*ncol(x))
+        cpos <- 1
         for (r in 2:R) {
             for (l in 1:ncol(x)) {
-                Jac.mix <- cbind(Jac.mix,colMeans(t(ptp[,r,]) * x[,l]))
+                Jac.mix[,cpos] <- colMeans(t(ptp[,r,]) * x[,l])
+                cpos <- cpos+1
             }
         }
         VCE.mix <- Jac.mix %*% VCE.beta %*% t(Jac.mix)
