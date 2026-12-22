@@ -2,10 +2,10 @@
 #include <R_ext/Rdynload.h>
 
 /* .C calls */
-extern void d2lldbeta2(void *, void *, void *, void *, void *, void *, void *, void *);
-extern void postclass(void *, void *, void *, void *, void *, void *, void *, void *);
-extern void probhat(void *, void *, void *, void *, void *, void *, void *);
-extern void ylik(void *, void *, void *, void *, void *, void *, void *);
+extern void d2lldbeta2(double *rgivy, double *prior, double *x, int *obs, int *classes, int *xcols, double *grad, double *hess);
+extern void postclass(double *prior, double *probs, int *y, int *items, int *obs, int *numChoices, int *classes, double *posterior);
+extern void probhat(int *y, double *post, int *items, int *obs, int *numChoices, int *classes, double *probhat);
+extern void ylik(double *probs, int *y, int *obs, int *items, int *numChoices, int *classes, double *lik);
 
 static const R_CMethodDef CEntries[] = {
     {"d2lldbeta2", (DL_FUNC) &d2lldbeta2, 8},
